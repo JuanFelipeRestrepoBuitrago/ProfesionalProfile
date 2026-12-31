@@ -52,6 +52,16 @@ only for the optional final PDF conversion and for verification.
     - The generator stores the chosen image under the template's existing media
       name, so package relationships and content types stay valid; Word reads
       the real format from the bytes. A standard JPEG/PNG headshot works.
+    - **Aspect-fit (automatic):** the template's photo box has a fixed
+      width/height ratio (read from `<wp:extent>` in the template's
+      `word/document.xml`; `general` is `822960×987552` EMU ≈ ratio `0.833`).
+      Word and LibreOffice stretch any image whose ratio differs from the box,
+      so the generator center-crops the photo to the box ratio before
+      embedding (keeping full width or height, biasing the crop upward so a
+      headshot's face stays in frame). You therefore pass the original photo as
+      is — no manual pre-cropping. This needs Pillow (`pip3 install pillow`);
+      without it the generator warns and embeds the photo uncropped (it may
+      look stretched).
     - Formats without a photo (e.g. `ats`) ignore this input.
 
 5. **source** (optional) — a derived CV Markdown to render instead of the
@@ -125,9 +135,13 @@ single harness's folder.
 - Inspect the `.docx` with the `office-mcp` tools:
     - `word_get_info` — for `ats`, expect `tables: 0` and `images: 0`; for
       `general`, expect `tables: 1` and `images: 1` (header + photo). When a
-      photo was swapped, confirm the embedded image matches the chosen file
-      (e.g. compare byte sizes: the output's `word/media/image1.jpeg` should
-      equal the `resources/` photo).
+      photo was swapped, confirm the embedded image's aspect ratio matches the
+      box ratio (≈ `0.833` for `general`) rather than its byte size — the
+      generator crops the photo to fit, so `word/media/image1.jpeg` will
+      usually differ in bytes from the original `resources/` file. Check with:
+      `python3 -c "import zipfile,io;from PIL import Image;im=Image.open(io.BytesIO(zipfile.ZipFile('<out>.docx').read('word/media/image1.jpeg')));print(im.size, im.size[0]/im.size[1])"`.
+      (If Pillow was missing, the image is embedded uncropped and the bytes
+      match the source — the generator prints a warning in that case.)
     - `word_list_paragraphs` — spot-check that styling survived: name in
       `Aptos Display` bold color `174B5B`; job titles bold `2B343F` + company
       `174B5B`; date lines italic `646F78`; bullet markers bold `174B5B`.

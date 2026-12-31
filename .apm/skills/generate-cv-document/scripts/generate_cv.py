@@ -367,6 +367,62 @@ def _find_media_part(names: list[str]) -> str | None:
     return media[0]
 
 
+def _box_ratio(document_xml: str) -> float | None:
+    """Return the header photo box width/height ratio from <wp:extent>.
+
+    The template picture sits in a fixed-size box; Word/LibreOffice stretch
+    any image whose aspect ratio differs from the box, so the photo must be
+    cropped to this ratio before embedding.
+    """
+    m = re.search(r'<wp:extent\s+cx="(\d+)"\s+cy="(\d+)"', document_xml)
+    if not m:
+        return None
+    cx, cy = int(m.group(1)), int(m.group(2))
+    return cx / cy if cy else None
+
+
+def _fit_photo(photo_bytes: bytes, ratio: float) -> bytes:
+    """Center-crop photo bytes to the given width/height ratio.
+
+    Keeps the full width or height (whichever already fits) and trims the
+    other dimension, biasing the crop upward so a headshot's face stays in
+    frame. Returns the original bytes unchanged when Pillow is unavailable
+    (callers still embed a valid, if slightly stretched, image).
+    """
+    try:
+        import io
+
+        from PIL import Image
+    except ImportError:
+        print(
+            "WARNING: Pillow not installed; embedding photo without aspect-fit "
+            "(it may look stretched). Install with: pip3 install pillow",
+            file=sys.stderr,
+        )
+        return photo_bytes
+
+    im = Image.open(io.BytesIO(photo_bytes))
+    if im.mode != "RGB":
+        im = im.convert("RGB")
+    w, h = im.size
+    cur = w / h
+    if abs(cur - ratio) < 0.01:
+        return photo_bytes  # already matches the box
+    if cur < ratio:
+        # Too narrow/tall: keep width, trim height, bias crop upward.
+        new_h = round(w / ratio)
+        top = max(0, min((h - new_h) // 3, h - new_h))
+        im = im.crop((0, top, w, top + new_h))
+    else:
+        # Too wide: keep height, trim width, centered.
+        new_w = round(h * ratio)
+        left = max(0, min((w - new_w) // 2, w - new_w))
+        im = im.crop((left, 0, left + new_w, h))
+    buf = io.BytesIO()
+    im.save(buf, format="JPEG", quality=90)
+    return buf.getvalue()
+
+
 def write_docx(
     template_docx: Path,
     filled_document_xml: str,
@@ -378,6 +434,10 @@ def write_docx(
         names = zin.namelist()
         media_part = _find_media_part(names) if photo is not None else None
         photo_bytes = photo.read_bytes() if (photo is not None and media_part) else None
+        if photo_bytes is not None:
+            ratio = _box_ratio(filled_document_xml)
+            if ratio:
+                photo_bytes = _fit_photo(photo_bytes, ratio)
         with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as zout:
             for item in names:
                 data = zin.read(item)

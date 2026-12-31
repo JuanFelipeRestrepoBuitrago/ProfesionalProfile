@@ -26,6 +26,9 @@ cv_es.md
 
 # Job Preferences source
 job_preferences.md
+# Resources (ignore all except the committed default)
+resources/*
+!resources/DEFAULT.jpg
 
 # Common noise
 .DS_Store
